@@ -3,11 +3,13 @@
 
     python make_figures_etap2.py --results results/etap2 --out etap2/figures
 
-Powstają:
-  diff_strip.png     różnice Δ_r = ê_CV − e_test dla każdego zbioru D_r, k i modelu (wykres z karty tematu)
-  cv_vs_test.png     wynik metody (ê_CV dla k = 2, 5, 10) i punktu odniesienia (e_test) dla każdego D_r
-  bias_sd_vs_k.png   obciążenie (± błąd standardowy) i zmienność w funkcji k — odpowiednik Rys. 1 i 3 Kohaviego
-  own_strip.png      eksperyment własny: Δ_r dla KFold i StratifiedKFold oraz skład klas w foldach
+Każdy rysunek odpowiada na jedno pytanie i ma inną formę, żeby nie mylić ich ze sobą:
+  one_dataset.png        CO PORÓWNUJEMY — słupki dla jednego zbioru D_1: e_test (punkt odniesienia) obok ê_CV (metoda)
+  delta_per_dataset.png  CZY JEDEN ZBIÓR WYSTARCZY — dla każdego D_r odcinek od e_test do ê_CV (k = 5); Δ zmienia znak
+  bias_forest.png        OBCIĄŻENIE — wykres różnic z karty: wszystkie Δ_r w wierszach (model × k), średnia ± 2 błędy std.
+  sd_bars.png            ZMIENNOŚĆ — słupki sd Δ w funkcji k, z przewidywaniem Propozycji 1 Kohaviego dla modelu stabilnego
+  own_composition.png    STRATYFIKACJA — skład klas w foldach (histogram) i zmienność KFold vs Stratified (słupki)
+  bias_sd_vs_k.png       odpowiednik Rys. 1 i 3 Kohaviego (linie) — do raportu, nie na slajdy etapu 2
 Styl (kolory, osie) jak w make_figures.py.
 """
 
@@ -29,79 +31,204 @@ from make_figures import AXIS, GRID, INK, INK2, MUTED, SURFACE, style  # noqa: E
 
 MODEL_COLOR = {"gnb": "#2a78d6", "cart": "#eb6834"}
 MODEL_NAME = {"gnb": "GaussianNB (stabilny)", "cart": "CART (niestabilny)"}
-K_MARKER = {2: "o", 5: "^", 10: "D"}
+PESSIMISM, OPTIMISM = "#e34948", "#1baf7a"   # znak Δ: czerwony = CV zawyża błąd, zielony = zaniża
+STRAT_COLOR = "#6250d6"
 
 
-def pp(v: float) -> str:
+def pp(v: float, sign: bool = True, nd: int = 1) -> str:
     """Liczba w punktach procentowych z przecinkiem dziesiętnym."""
-    return f"{100 * v:+.1f}".replace(".", ",")
+    s = f"{100 * v:+.{nd}f}" if sign else f"{100 * v:.{nd}f}"
+    return s.replace(".", ",").replace("-", "−")
 
 
-def fig_diff_strip(summary: pd.DataFrame, out: Path) -> Path:
-    """Δ_r dla każdego zbioru: punkty per k, średnia (obciążenie) ± odchylenie standardowe (zmienność)."""
-    rng = np.random.default_rng(0)
-    fig, axes = plt.subplots(1, 2, figsize=(12, 4.6), dpi=200, sharey=True, gridspec_kw={"wspace": 0.08})
+def pct_label(ax, fmt_sign: bool = False) -> None:
+    ax.yaxis.set_major_formatter(matplotlib.ticker.FuncFormatter(
+        lambda v, _: (f"{100 * v:+.0f}" if fmt_sign else f"{100 * v:.0f}").replace("-", "−")))
+
+
+# ---------------------------------------------------------------------------- 1. co porównujemy
+def fig_one_dataset(summary: pd.DataFrame, out: Path, rep: int = 1) -> Path:
+    """Słupki dla jednego zbioru: punkt odniesienia e_test obok estymat CV dla k = 2, 5, 10."""
+    fig, axes = plt.subplots(1, 2, figsize=(12, 4.4), dpi=200, gridspec_kw={"wspace": 0.15})
     fig.patch.set_facecolor(SURFACE)
     for ax, model in zip(axes, ("gnb", "cart")):
         style(ax)
-        color = MODEL_COLOR[model]
-        ax.axhline(0, color=INK2, lw=1.2, zorder=2)
-        for i, k in enumerate(P.FOLDS):
-            d = summary[(summary.model == model) & (summary.k == k)].sort_values("rep")["diff"].to_numpy()
-            x = i + rng.uniform(-0.16, 0.16, size=len(d))
-            ax.scatter(x, d, s=42, color=color, alpha=0.55, edgecolors=SURFACE, linewidths=0.8, zorder=3)
-            m, s = d.mean(), d.std(ddof=1)
-            ax.errorbar(i + 0.34, m, yerr=s, fmt="s", color=INK, ms=7, capsize=4, lw=1.6, zorder=4)
-            ax.annotate(f"{pp(m)} ± {100 * s:.1f}".replace(".", ","), xy=(i + 0.34, m + s), xytext=(0, 4),
-                        textcoords="offset points", ha="center", va="bottom", fontsize=9.5, color=INK2)
-        ax.set_xticks(range(len(P.FOLDS)))
-        ax.set_xticklabels([f"k = {k}" for k in P.FOLDS])
-        ax.set_xlim(-0.5, len(P.FOLDS) - 0.2)
-        ax.set_title(MODEL_NAME[model], loc="left")
-    axes[0].set_ylabel("Δᵣ = ê_CV − e_test   (> 0: CV zawyża błąd)")
-    axes[0].text(0.01, 0.98, "punkt = jeden zbiór Dᵣ;  ■ = średnia (obciążenie) ± sd (zmienność), w p.p.",
-                 transform=axes[0].transAxes, fontsize=9.5, color=MUTED, va="top")
-    path = out / "diff_strip.png"
+        sub = summary[(summary.model == model) & (summary.rep == rep)].sort_values("k")
+        e_test = float(sub.e_test.iloc[0])
+        values = [e_test] + sub.e_cv.tolist()
+        labels = ["e_test\n(cały D, test 10 000)"] + [f"ê_CV\nk = {k}" for k in sub.k]
+        colors = [INK] + [MODEL_COLOR[model]] * len(sub)
+        bars = ax.bar(range(len(values)), values, color=colors, width=0.62)
+        ax.axhline(e_test, color=INK, lw=1, ls=(0, (3, 3)))
+        for i, (b, v) in enumerate(zip(bars, values)):
+            ax.text(b.get_x() + b.get_width() / 2, v + 0.006, pp(v, sign=False), ha="center", va="bottom",
+                    fontsize=10.5, color=INK)
+            if i > 0:
+                d = v - e_test
+                ax.text(b.get_x() + b.get_width() / 2, 0.012, f"Δ = {pp(d)}", ha="center", va="bottom",
+                        fontsize=10, color=SURFACE, weight="bold")
+        ax.set_xticks(range(len(values)))
+        ax.set_xticklabels(labels, fontsize=10)
+        ax.set_ylim(0, max(values) * 1.25)
+        ax.set_title(f"{MODEL_NAME[model]} — zbiór D{rep}", loc="left")
+        ax.yaxis.set_major_locator(matplotlib.ticker.MultipleLocator(0.05))
+        pct_label(ax)
+    axes[0].set_ylabel("odsetek pomyłek (%)")
+    fig.text(0.5, -0.03, "Czarny słupek = punkt odniesienia (model na całym Dᵣ oceniony na 10 000 obiektów). "
+             "Kolorowe = metoda (k-krotna CV na tych samych 200 obiektach). Δ w p.p.; Δ > 0 = CV zawyża błąd.",
+             ha="center", fontsize=10, color=MUTED)
+    path = out / "one_dataset.png"
     fig.savefig(path, bbox_inches="tight", facecolor=SURFACE)
     plt.close(fig)
     return path
 
 
-def fig_cv_vs_test(summary: pd.DataFrame, out: Path) -> Path:
-    """Dla każdego D_r: estymaty CV (k = 2, 5, 10) obok punktu odniesienia e_test."""
-    fig, axes = plt.subplots(1, 2, figsize=(12, 4.6), dpi=200, gridspec_kw={"wspace": 0.18})
+# ------------------------------------------------------------------- 2. czy jeden zbiór wystarczy
+def fig_delta_per_dataset(summary: pd.DataFrame, out: Path, k: int = 5) -> Path:
+    """Dla każdego D_r: odcinek od e_test do ê_CV (dla jednego k); kolor = znak Δ."""
+    fig, axes = plt.subplots(1, 2, figsize=(12, 4.4), dpi=200, gridspec_kw={"wspace": 0.15})
     fig.patch.set_facecolor(SURFACE)
     reps = sorted(summary.rep.unique())
     for ax, model in zip(axes, ("gnb", "cart")):
         style(ax)
-        color = MODEL_COLOR[model]
-        sub = summary[summary.model == model]
-        e_test = sub.drop_duplicates("rep").set_index("rep").loc[reps, "e_test"]
-        ax.plot(reps, e_test, color=INK, lw=1.2, zorder=2)
-        ax.scatter(reps, e_test, marker="s", s=52, color=INK, zorder=4, label="e_test (model na całym Dᵣ, test 10 000)")
-        for k in P.FOLDS:
-            e_cv = sub[sub.k == k].set_index("rep").loc[reps, "e_cv"]
-            ax.scatter(np.array(reps) + {2: -0.2, 5: 0.0, 10: 0.2}[k], e_cv, marker=K_MARKER[k], s=40, color=color,
-                       alpha=0.85, edgecolors=SURFACE, linewidths=0.6, zorder=3, label=f"ê_CV, k = {k}")
-        bayes = P.GENERATORS["balanced"].bayes_error()
-        ax.axhline(bayes, color=MUTED, lw=1, ls=(0, (3, 3)))
-        ax.text(reps[-1] + 0.35, bayes, "błąd Bayesa", color=MUTED, fontsize=9, va="center", ha="right")
+        sub = summary[(summary.model == model) & (summary.k == k)].set_index("rep").loc[reps]
+        for r, (e_cv, e_test) in zip(reps, zip(sub.e_cv, sub.e_test)):
+            d = e_cv - e_test
+            col = PESSIMISM if d > 0 else OPTIMISM
+            ax.plot([r, r], [e_test, e_cv], color=col, lw=3, solid_capstyle="round", zorder=2)
+            ax.text(r, max(e_cv, e_test) + 0.008, pp(d), ha="center", va="bottom", fontsize=8.5, color=col)
+        ax.plot(reps, sub.e_test, "s", color=INK, ms=7, zorder=3, label="e_test (punkt odniesienia)")
+        ax.plot(reps, sub.e_cv, "o", color=MODEL_COLOR[model], ms=7, zorder=3, label=f"ê_CV, k = {k} (metoda)")
+        mean_d = float((sub.e_cv - sub.e_test).mean())
         ax.set_xticks(reps)
         ax.set_xticklabels([f"D{r}" for r in reps], fontsize=9.5)
-        ax.set_xlabel("niezależny zbiór treningowy (powtórzenie)")
-        ax.set_title(MODEL_NAME[model], loc="left")
-        ax.legend(frameon=False, fontsize=9, loc="upper left", ncol=2, labelcolor=INK2)
-    axes[0].set_ylabel("odsetek pomyłek")
-    axes[0].set_ylim(0.08, 0.30)
-    axes[1].set_ylim(0.15, 0.45)
-    path = out / "cv_vs_test.png"
+        ax.set_title(f"{MODEL_NAME[model]}:  średnia Δ = {pp(mean_d)} p.p.", loc="left")
+        ax.legend(frameon=False, fontsize=9.5, loc="upper left", labelcolor=INK2)
+        pct_label(ax)
+    axes[0].set_ylabel("odsetek pomyłek (%)")
+    axes[0].set_ylim(0.09, 0.26)
+    axes[1].set_ylim(0.20, 0.42)
+    fig.text(0.5, -0.03, "Odcinek = Δᵣ = ê_CV − e_test dla jednego zbioru: czerwony = CV zawyżyła błąd (pesymizm), "
+             "zielony = zaniżyła. Jeden zbiór daje jeden znak; obciążenie to średnia po zbiorach.",
+             ha="center", fontsize=10, color=MUTED)
+    path = out / "delta_per_dataset.png"
     fig.savefig(path, bbox_inches="tight", facecolor=SURFACE)
     plt.close(fig)
     return path
 
 
+# ------------------------------------------------------------------------------- 3. obciążenie
+def fig_bias_forest(summary: pd.DataFrame, table: pd.DataFrame, out: Path) -> Path:
+    """Wykres różnic z karty: wszystkie Δ_r w wierszach (model × k); romb = średnia, wąs = ± 2 błędy standardowe."""
+    rng = np.random.default_rng(0)
+    fig, ax = plt.subplots(figsize=(12, 4.6), dpi=200)
+    fig.patch.set_facecolor(SURFACE)
+    style(ax)
+    rows = [(m, k) for m in ("gnb", "cart") for k in P.FOLDS]
+    ypos = {row: (len(rows) - 1 - i) + (0.6 if row[0] == "gnb" else 0) for i, row in enumerate(rows)}
+    ax.axvline(0, color=INK, lw=1.4, zorder=2)
+    for (model, k), y in ypos.items():
+        d = summary[(summary.model == model) & (summary.k == k)]["diff"].to_numpy()
+        t = table[(table.model == model) & (table.k == k) & (table.cv_type == "kfold")].iloc[0]
+        color = MODEL_COLOR[model]
+        ax.scatter(d, y + rng.uniform(-0.16, 0.16, size=len(d)), s=26, color=color, alpha=0.5, zorder=3,
+                   edgecolors=SURFACE, linewidths=0.6)
+        ax.errorbar(t.bias, y, xerr=2 * t.se_bias, fmt="D", color=INK, ms=8, capsize=5, lw=1.8, zorder=4)
+        ax.text(0.135, y, f"{pp(t.bias)} ± {pp(t.se_bias, sign=False)}   sd {pp(t.sd_diff, sign=False)}",
+                va="center", ha="left", fontsize=10.5, color=INK2)
+    ax.set_yticks(list(ypos.values()))
+    ax.set_yticklabels([f"{'GaussianNB' if m == 'gnb' else 'CART'}  k = {k}" for m, k in rows], fontsize=11)
+    ax.set_xlim(-0.075, 0.2)
+    ax.set_xticks(np.arange(-0.06, 0.121, 0.02))
+    ax.xaxis.set_major_formatter(matplotlib.ticker.FuncFormatter(lambda v, _: f"{100 * v:+.0f}".replace("-", "−")))
+    ax.set_xlabel("Δᵣ = ê_CV − e_test  [p.p.]      ← CV zaniża błąd   |   CV zawyża błąd (pesymizm) →")
+    ax.text(0.135, max(ypos.values()) + 0.75, "obciążenie ± bł. std.    sd (zmienność)", fontsize=10.5, color=INK, weight="bold", va="center")
+    ax.text(-0.072, max(ypos.values()) + 0.75, "kropki = 10 zbiorów Dᵣ;  czarny romb = średnia Δ (obciążenie);  wąs = ± 2 błędy standardowe",
+            fontsize=10, color=MUTED, va="center")
+    ax.set_ylim(-0.7, max(ypos.values()) + 1.2)
+    ax.grid(axis="y", visible=False)
+    path = out / "bias_forest.png"
+    fig.savefig(path, bbox_inches="tight", facecolor=SURFACE)
+    plt.close(fig)
+    return path
+
+
+# -------------------------------------------------------------------------------- 4. zmienność
+def fig_sd_bars(table: pd.DataFrame, out: Path) -> Path:
+    """Słupki zmienności (sd Δ) w funkcji k dla obu modeli; linia = przewidywanie Propozycji 1 dla modelu stabilnego."""
+    fig, ax = plt.subplots(figsize=(12, 4.2), dpi=200)
+    fig.patch.set_facecolor(SURFACE)
+    style(ax)
+    x = np.arange(len(P.FOLDS))
+    width = 0.34
+    for i, model in enumerate(("gnb", "cart")):
+        t = table[(table.model == model) & (table.cv_type == "kfold")].sort_values("k")
+        bars = ax.bar(x + (i - 0.5) * (width + 0.03), t.sd_diff, width=width, color=MODEL_COLOR[model],
+                      label=MODEL_NAME[model])
+        for b, v in zip(bars, t.sd_diff):
+            ax.text(b.get_x() + b.get_width() / 2, v + 0.001, pp(v, sign=False), ha="center", va="bottom",
+                    fontsize=11, color=INK)
+    e = float(table[(table.model == "gnb")].mean_e_test.iloc[0])
+    prop1 = float(np.sqrt(e * (1 - e) / P.N_TRAIN))
+    ax.axhline(prop1, color=INK2, lw=1.4, ls=(0, (4, 3)),
+               label=f"Propozycja 1 Kohaviego dla modelu stabilnego: √(e(1−e)/n) = √({100 * e:.0f} %·{100 * (1 - e):.0f} %/200) ≈ {pp(prop1, sign=False)} p.p., niezależnie od k")
+    ax.set_xticks(x)
+    ax.set_xticklabels([f"k = {k}" for k in P.FOLDS], fontsize=12)
+    ax.set_ylabel("zmienność = sd Δᵣ  [p.p.]")
+    pct_label(ax)
+    ax.set_ylim(0, float(table.sd_diff.max()) * 1.5)
+    ax.legend(frameon=False, fontsize=10.5, loc="upper left", labelcolor=INK2)
+    path = out / "sd_bars.png"
+    fig.savefig(path, bbox_inches="tight", facecolor=SURFACE)
+    plt.close(fig)
+    return path
+
+
+# ----------------------------------------------------------------------------- 5. stratyfikacja
+def fig_own_composition(own_table: pd.DataFrame, folds: pd.DataFrame, out: Path) -> Path:
+    """Lewy panel: ile obiektów klasy rzadkiej trafia do foldu testowego; prawy: zmienność KFold vs Stratified."""
+    fig, (ax_c, ax_s) = plt.subplots(1, 2, figsize=(12, 4.2), dpi=200, gridspec_kw={"wspace": 0.22, "width_ratios": [1.3, 1]})
+    fig.patch.set_facecolor(SURFACE)
+    style(ax_c)
+    one = folds[folds.model == "gnb"]  # skład foldów nie zależy od modelu (te same podziały)
+    max_n = int(one.n_test_class1.max())
+    for i, (cv_type, color, name) in enumerate((("kfold", MODEL_COLOR["gnb"], "KFold (zwykły)"),
+                                                ("stratified", STRAT_COLOR, "StratifiedKFold"))):
+        c = one[one.cv_type == cv_type]["n_test_class1"].to_numpy()
+        counts = np.bincount(c, minlength=max_n + 1)
+        ax_c.bar(np.arange(max_n + 1) + (i - 0.5) * 0.4, counts, width=0.38, color=color, label=name)
+    zero = int((one[one.cv_type == "kfold"].n_test_class1 == 0).sum())
+    ax_c.annotate(f"{zero} fold bez klasy rzadkiej\n(czułość nieokreślona)", xy=(-0.2, 1), xytext=(0.6, 12),
+                  fontsize=10, color=PESSIMISM, arrowprops={"arrowstyle": "-", "color": PESSIMISM, "lw": 0.9})
+    ax_c.set_xticks(range(max_n + 1))
+    ax_c.set_xlabel("obiektów klasy rzadkiej w foldzie testowym (fold = 40 obiektów)")
+    ax_c.set_ylabel("liczba foldów (10 zbiorów × 5 foldów)")
+    ax_c.set_title("Skład foldów testowych (klasa rzadka ≈ 10 %)", loc="left", fontsize=12)
+    ax_c.legend(frameon=False, fontsize=10.5, loc="upper right", labelcolor=INK2)
+
+    style(ax_s)
+    x = np.arange(2)
+    for i, (cv_type, color, name) in enumerate((("kfold", MODEL_COLOR["gnb"], "KFold"), ("stratified", STRAT_COLOR, "Stratified"))):
+        vals = [float(own_table[(own_table.model == m) & (own_table.cv_type == cv_type)].sd_diff.iloc[0]) for m in ("gnb", "cart")]
+        bars = ax_s.bar(x + (i - 0.5) * 0.37, vals, width=0.34, color=color, label=name)
+        for b, v in zip(bars, vals):
+            ax_s.text(b.get_x() + b.get_width() / 2, v + 0.0008, pp(v, sign=False), ha="center", va="bottom", fontsize=11, color=INK)
+    ax_s.set_xticks(x)
+    ax_s.set_xticklabels(["GaussianNB", "CART"], fontsize=12)
+    ax_s.set_ylabel("zmienność = sd Δᵣ  [p.p.]")
+    pct_label(ax_s)
+    ax_s.set_ylim(0, float(own_table.sd_diff.max()) * 1.35)
+    ax_s.set_title("Zmienność estymaty CV (5 foldów)", loc="left", fontsize=12)
+    ax_s.legend(frameon=False, fontsize=10.5, loc="upper left", labelcolor=INK2)
+    path = out / "own_composition.png"
+    fig.savefig(path, bbox_inches="tight", facecolor=SURFACE)
+    plt.close(fig)
+    return path
+
+
+# ------------------------------------------------------------------- 6. odpowiednik Rys. 1 i 3 Kohaviego
 def fig_bias_sd_vs_k(table: pd.DataFrame, out: Path) -> Path:
-    """Obciążenie ± błąd standardowy oraz zmienność w funkcji k (odpowiednik Rys. 1 i Rys. 3 Kohaviego)."""
+    """Obciążenie ± błąd standardowy oraz zmienność w funkcji k (linie, jak Rys. 1 i Rys. 3 Kohaviego)."""
     fig, (ax_b, ax_s) = plt.subplots(1, 2, figsize=(12, 4.3), dpi=200, gridspec_kw={"wspace": 0.22})
     fig.patch.set_facecolor(SURFACE)
     style(ax_b)
@@ -111,8 +238,7 @@ def fig_bias_sd_vs_k(table: pd.DataFrame, out: Path) -> Path:
         t = table[(table.model == model) & (table.cv_type == "kfold")].sort_values("k")
         color = MODEL_COLOR[model]
         off = -0.15 if model == "gnb" else 0.15
-        ax_b.errorbar(t.k + off, t.bias, yerr=t.se_bias, fmt="o-", color=color, ms=7, lw=1.8, capsize=4,
-                      label=MODEL_NAME[model])
+        ax_b.errorbar(t.k + off, t.bias, yerr=t.se_bias, fmt="o-", color=color, ms=7, lw=1.8, capsize=4, label=MODEL_NAME[model])
         ax_s.plot(t.k, t.sd_diff, "o-", color=color, ms=7, lw=1.8, label=MODEL_NAME[model])
     for ax, ylabel, title in ((ax_b, "obciążenie = średnia Δᵣ  (± błąd standardowy)", "Obciążenie estymaty CV w funkcji k"),
                               (ax_s, "zmienność = sd Δᵣ", "Zmienność estymaty CV w funkcji k")):
@@ -124,51 +250,7 @@ def fig_bias_sd_vs_k(table: pd.DataFrame, out: Path) -> Path:
         ax.yaxis.set_major_formatter(matplotlib.ticker.FuncFormatter(lambda v, _: f"{100 * v:.1f} p.p.".replace(".", ",").replace("-", "−")))
     ax_s.set_ylim(0, None)
     ax_b.set_ylim(-0.02, 0.05)
-    n = int(table.n.iloc[0])
-    fig.text(0.5, -0.02, f"Pierwsze {n} z 30 niezależnych zbiorów treningowych; błąd standardowy obciążenia = sd/√{n}.",
-             ha="center", fontsize=10, color=MUTED)
     path = out / "bias_sd_vs_k.png"
-    fig.savefig(path, bbox_inches="tight", facecolor=SURFACE)
-    plt.close(fig)
-    return path
-
-
-def fig_own(summary: pd.DataFrame, folds: pd.DataFrame, out: Path) -> Path:
-    """Eksperyment własny: Δ_r dla zwykłego i stratyfikowanego CV oraz liczba obiektów klasy rzadkiej w foldach."""
-    rng = np.random.default_rng(1)
-    fig, (ax_d, ax_c) = plt.subplots(1, 2, figsize=(12, 4.4), dpi=200, gridspec_kw={"wspace": 0.2, "width_ratios": [1.25, 1]})
-    fig.patch.set_facecolor(SURFACE)
-    style(ax_d)
-    ax_d.axhline(0, color=INK2, lw=1.2, zorder=2)
-    labels = []
-    for i, (model, cv_type) in enumerate([(m, c) for m in ("gnb", "cart") for c in ("kfold", "stratified")]):
-        d = summary[(summary.model == model) & (summary.cv_type == cv_type)].sort_values("rep")["diff"].to_numpy()
-        x = i + rng.uniform(-0.14, 0.14, size=len(d))
-        ax_d.scatter(x, d, s=42, color=MODEL_COLOR[model], alpha=0.55, edgecolors=SURFACE, linewidths=0.8, zorder=3)
-        m, s = d.mean(), d.std(ddof=1)
-        ax_d.errorbar(i + 0.3, m, yerr=s, fmt="s", color=INK, ms=7, capsize=4, lw=1.6, zorder=4)
-        ax_d.annotate(f"{pp(m)} ± {100 * s:.1f}".replace(".", ","), xy=(i + 0.3, m + s), xytext=(0, 4),
-                      textcoords="offset points", ha="center", va="bottom", fontsize=9.5, color=INK2)
-        labels.append(("GNB" if model == "gnb" else "CART") + ("\nKFold" if cv_type == "kfold" else "\nStratified"))
-    ax_d.set_xticks(range(4))
-    ax_d.set_xticklabels(labels)
-    ax_d.set_xlim(-0.5, 3.8)
-    ax_d.set_ylabel("Δᵣ = ê_CV − e_test  (5 foldów, klasa rzadka ≈ 10 %)")
-    ax_d.set_title("KFold vs StratifiedKFold (5 foldów) na tych samych Dᵣ", loc="left")
-
-    style(ax_c)
-    one = folds[folds.model == "gnb"]  # skład foldów nie zależy od modelu (te same podziały)
-    for i, cv_type in enumerate(("kfold", "stratified")):
-        c = one[one.cv_type == cv_type]["n_test_class1"].to_numpy()
-        values, counts = np.unique(c, return_counts=True)
-        ax_c.bar(values + (-0.2 if i == 0 else 0.2), counts, width=0.38, color=MODEL_COLOR["gnb"] if i == 0 else "#1baf7a",
-                 label="KFold" if i == 0 else "StratifiedKFold")
-    ax_c.set_xlabel("obiektów klasy rzadkiej w foldzie testowym")
-    ax_c.set_ylabel("liczba foldów (10 zbiorów × 5 foldów)")
-    ax_c.set_xticks(range(0, int(one.n_test_class1.max()) + 1))
-    ax_c.set_title("Skład klas w foldach", loc="left")
-    ax_c.legend(frameon=False, fontsize=10, labelcolor=INK2)
-    path = out / "own_strip.png"
     fig.savefig(path, bbox_inches="tight", facecolor=SURFACE)
     plt.close(fig)
     return path
@@ -182,8 +264,10 @@ def main() -> None:
     args.out.mkdir(parents=True, exist_ok=True)
     folds, summary = load(args.results, "reproduction")
     own_folds, own_summary = load(args.results, "own")
-    for path in (fig_diff_strip(summary, args.out), fig_cv_vs_test(summary, args.out),
-                 fig_bias_sd_vs_k(bias_variance_table(summary), args.out), fig_own(own_summary, own_folds, args.out)):
+    table, own_table = bias_variance_table(summary), bias_variance_table(own_summary)
+    for path in (fig_one_dataset(summary, args.out), fig_delta_per_dataset(summary, args.out),
+                 fig_bias_forest(summary, table, args.out), fig_sd_bars(table, args.out),
+                 fig_own_composition(own_table, own_folds, args.out), fig_bias_sd_vs_k(table, args.out)):
         print(path)
 
 
