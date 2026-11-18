@@ -37,6 +37,7 @@ cvbias/            pakiet z kodem badania
 run_experiment.py      uruchomienie badania (CLI)
 make_figures.py        rysunki do etapu 1 (generator)
 make_figures_etap2.py  rysunki z wyników: różnice Δ, metoda vs punkt odniesienia, bias/sd vs k, stratyfikacja
+demo_etap2.sh          pokaz na żywo: uruchomienie na 10 zbiorach, porównanie z oddanymi wynikami, surowe pliki
 results/pilot/         surowe wyniki małej próby uruchomienia (3 zbiory) z etapu 1
 results/etap2/         surowe wyniki etapu 2: pierwsze 10 z 30 niezależnych zbiorów (580 dopasowań)
 etap1/                 materiały etapu 1: slajdy, protokół, informacja o AI (wzór 2A), rysunki, formatka
@@ -59,6 +60,7 @@ python run_experiment.py --reps 10 --out results/etap2  # etap 2: pierwsze 10 zb
 python run_experiment.py --out results/full             # pełna seria: 30 zbiorów (etap 3), 1740 dopasowań
 python make_figures.py --out etap1/figures
 python make_figures_etap2.py --results results/etap2 --out etap2/figures
+./demo_etap2.sh                                        # pokaz na żywo (etap 2): uruchomienie + diff z results/etap2
 ```
 
 Ziarna zbiorów zależą tylko od numeru powtórzenia `r`, więc wyniki dla pierwszych 10 zbiorów są
