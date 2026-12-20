@@ -92,22 +92,27 @@ def fig_delta_per_dataset(summary: pd.DataFrame, out: Path, k: int = 5) -> Path:
     for ax, model in zip(axes, ("gnb", "cart")):
         style(ax)
         sub = summary[(summary.model == model) & (summary.k == k)].set_index("rep").loc[reps]
+        many = len(reps) > 12
+        ms, lw = (5, 2.2) if many else (7, 3)
         for r, (e_cv, e_test) in zip(reps, zip(sub.e_cv, sub.e_test)):
             d = e_cv - e_test
             col = PESSIMISM if d > 0 else OPTIMISM
-            ax.plot([r, r], [e_test, e_cv], color=col, lw=3, solid_capstyle="round", zorder=2)
-            ax.text(r, max(e_cv, e_test) + 0.008, pp(d), ha="center", va="bottom", fontsize=8.5, color=col)
-        ax.plot(reps, sub.e_test, "s", color=INK, ms=7, zorder=3, label="e_test (punkt odniesienia)")
-        ax.plot(reps, sub.e_cv, "o", color=MODEL_COLOR[model], ms=7, zorder=3, label=f"ê_CV, k = {k} (metoda)")
+            ax.plot([r, r], [e_test, e_cv], color=col, lw=lw, solid_capstyle="round", zorder=2)
+            if not many:
+                ax.text(r, max(e_cv, e_test) + 0.008, pp(d), ha="center", va="bottom", fontsize=8.5, color=col)
+        ax.plot(reps, sub.e_test, "s", color=INK, ms=ms, zorder=3, label="e_test (punkt odniesienia)")
+        ax.plot(reps, sub.e_cv, "o", color=MODEL_COLOR[model], ms=ms, zorder=3, label=f"ê_CV, k = {k} (metoda)")
         mean_d = float((sub.e_cv - sub.e_test).mean())
         ax.set_xticks(reps)
-        ax.set_xticklabels([f"D{r}" for r in reps], fontsize=9.5)
+        ax.set_xticklabels([f"D{r}" if (not many or r == 1 or r % 5 == 0) else "" for r in reps], fontsize=9.5 if not many else 8.5)
         ax.set_title(f"{MODEL_NAME[model]}:  średnia Δ = {pp(mean_d)} p.p.", loc="left")
         ax.legend(frameon=False, fontsize=9.5, loc="upper left", labelcolor=INK2)
         pct_label(ax)
     axes[0].set_ylabel("odsetek pomyłek (%)")
-    axes[0].set_ylim(0.09, 0.26)
-    axes[1].set_ylim(0.20, 0.42)
+    for ax, model in zip(axes, ("gnb", "cart")):
+        sub = summary[(summary.model == model) & (summary.k == k)]
+        lo, hi = float(min(sub.e_cv.min(), sub.e_test.min())), float(max(sub.e_cv.max(), sub.e_test.max()))
+        ax.set_ylim(lo - 0.03, hi + 0.045)
     fig.text(0.5, -0.03, "Odcinek = Δᵣ = ê_CV − e_test dla jednego zbioru: czerwony = CV zawyżyła błąd (pesymizm), "
              "zielony = zaniżyła. Jeden zbiór daje jeden znak; obciążenie to średnia po zbiorach.",
              ha="center", fontsize=10, color=MUTED)
@@ -143,7 +148,8 @@ def fig_bias_forest(summary: pd.DataFrame, table: pd.DataFrame, out: Path) -> Pa
     ax.xaxis.set_major_formatter(matplotlib.ticker.FuncFormatter(lambda v, _: f"{100 * v:+.0f}".replace("-", "−")))
     ax.set_xlabel("Δᵣ = ê_CV − e_test  [p.p.]      ← CV zaniża błąd   |   CV zawyża błąd (pesymizm) →")
     ax.text(0.135, max(ypos.values()) + 0.75, "obciążenie ± bł. std.    sd (zmienność)", fontsize=10.5, color=INK, weight="bold", va="center")
-    ax.text(-0.072, max(ypos.values()) + 0.75, "kropki = 10 zbiorów Dᵣ;  czarny romb = średnia Δ (obciążenie);  wąs = ± 2 błędy standardowe",
+    n_reps = summary.rep.nunique()
+    ax.text(-0.072, max(ypos.values()) + 0.75, f"kropki = {n_reps} zbiorów Dᵣ;  czarny romb = średnia Δ (obciążenie);  wąs = ± 2 błędy standardowe",
             fontsize=10, color=MUTED, va="center")
     ax.set_ylim(-0.7, max(ypos.values()) + 1.2)
     ax.grid(axis="y", visible=False)
@@ -198,11 +204,12 @@ def fig_own_composition(own_table: pd.DataFrame, folds: pd.DataFrame, out: Path)
         counts = np.bincount(c, minlength=max_n + 1)
         ax_c.bar(np.arange(max_n + 1) + (i - 0.5) * 0.4, counts, width=0.38, color=color, label=name)
     zero = int((one[one.cv_type == "kfold"].n_test_class1 == 0).sum())
-    ax_c.annotate(f"{zero} fold bez klasy rzadkiej\n(czułość nieokreślona)", xy=(-0.2, 1), xytext=(0.6, 12),
+    word = "fold" if zero == 1 else ("foldy" if zero < 5 else "foldów")
+    ax_c.annotate(f"{zero} {word} bez klasy rzadkiej\n(czułość nieokreślona)", xy=(-0.2, zero), xytext=(-0.4, 0.78 * ax_c.get_ylim()[1]),
                   fontsize=10, color=PESSIMISM, arrowprops={"arrowstyle": "-", "color": PESSIMISM, "lw": 0.9})
     ax_c.set_xticks(range(max_n + 1))
     ax_c.set_xlabel("obiektów klasy rzadkiej w foldzie testowym (fold = 40 obiektów)")
-    ax_c.set_ylabel("liczba foldów (10 zbiorów × 5 foldów)")
+    ax_c.set_ylabel(f"liczba foldów ({one.rep.nunique()} zbiorów × {int(one.k.iloc[0])} foldów)")
     ax_c.set_title("Skład foldów testowych (klasa rzadka ≈ 10 %)", loc="left", fontsize=12)
     ax_c.legend(frameon=False, fontsize=10.5, loc="upper right", labelcolor=INK2)
 
@@ -247,7 +254,7 @@ def fig_bias_sd_vs_k(table: pd.DataFrame, out: Path) -> Path:
         ax.set_ylabel(ylabel)
         ax.set_title(title, loc="left")
         ax.legend(frameon=False, fontsize=10, labelcolor=INK2)
-        ax.yaxis.set_major_formatter(matplotlib.ticker.FuncFormatter(lambda v, _: f"{100 * v:.1f} p.p.".replace(".", ",").replace("-", "−")))
+        ax.yaxis.set_major_formatter(matplotlib.ticker.FuncFormatter(lambda v, _: f"{100 * v:.1f}".replace(".", ",").replace("-", "−") + " p.p."))
     ax_s.set_ylim(0, None)
     ax_b.set_ylim(-0.02, 0.05)
     path = out / "bias_sd_vs_k.png"

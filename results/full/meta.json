@@ -1,0 +1,87 @@
+{
+  "timestamp": "2026-12-20T18:40:36+0100",
+  "elapsed_seconds": 2.04,
+  "fits_performed": 1920,
+  "cost_by_part": {
+    "reproduction": {
+      "fits": 1080,
+      "wall_seconds": 1.043,
+      "cpu_seconds": 1.037
+    },
+    "own_experiment": {
+      "fits": 660,
+      "wall_seconds": 0.667,
+      "cpu_seconds": 0.661
+    },
+    "train_size_reference": {
+      "fits": 180,
+      "wall_seconds": 0.318,
+      "cpu_seconds": 0.316
+    }
+  },
+  "fits_planned_full_series": {
+    "reproduction": 1080,
+    "own_experiment": 660,
+    "train_size_reference": 180,
+    "total": 1920,
+    "budget": 2500
+  },
+  "n_reps": 30,
+  "parts": [
+    "reproduction",
+    "own",
+    "train_size"
+  ],
+  "protocol": {
+    "n_train": 200,
+    "n_test": 10000,
+    "n_reps_full": 30,
+    "folds": [
+      2,
+      5,
+      10
+    ],
+    "folds_own": 5,
+    "seeds": {
+      "balanced": {
+        "train": 1000,
+        "split": 2000,
+        "test": 90001
+      },
+      "imbalanced": {
+        "train": 3000,
+        "split": 4000,
+        "test": 90002
+      }
+    },
+    "generators": {
+      "balanced": {
+        "n_features": 10,
+        "n_informative": 5,
+        "delta": 2.0,
+        "prior_1": 0.5
+      },
+      "imbalanced": {
+        "n_features": 10,
+        "n_informative": 5,
+        "delta": 2.0,
+        "prior_1": 0.1
+      }
+    },
+    "bayes_error": {
+      "balanced": 0.15865525393145707,
+      "imbalanced": 0.07006068585853907
+    },
+    "models": {
+      "gnb": "GaussianNB()",
+      "cart": "DecisionTreeClassifier(random_state=0)"
+    }
+  },
+  "versions": {
+    "python": "3.14.11",
+    "numpy": "2.4.4",
+    "scipy": "1.17.1",
+    "scikit-learn": "1.8.0",
+    "platform": "Linux-7.2.15-ogc1.1.fc45.x86_64-x86_64-with-glibc2.44"
+  }
+}

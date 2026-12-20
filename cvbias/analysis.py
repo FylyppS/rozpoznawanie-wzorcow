@@ -39,6 +39,37 @@ def bias_variance_table(summary: pd.DataFrame) -> pd.DataFrame:
     return table
 
 
+def load_train_size(results_dir: Path) -> pd.DataFrame:
+    """Wczytuje punkt odniesienia dla rozmiaru treningu (etap 3): model na n(k-1)/k obiektach oceniony na T."""
+    return pd.read_csv(results_dir / "train_size_reference.csv")
+
+
+def train_size_table(ts: pd.DataFrame) -> pd.DataFrame:
+    """Rozkład obciążenia na składnik rozmiaru treningu i składnik losowego podziału, per model × k.
+
+    learning_gap = e_sub_test - e_test  (model na n(k-1)/k vs na n obiektach, oba oceniane na T),
+    split_gap    = e_cv - e_sub_test    (ocena na małych foldach i uśrednianie k modeli vs jeden model na T),
+    diff         = learning_gap + split_gap = e_cv - e_test.
+    Dla każdego składnika: średnia po zbiorach, odchylenie standardowe i błąd standardowy średniej.
+    """
+    grouped = ts.groupby(["model", "k"])
+    table = grouped.agg(
+        n=("rep", "count"),
+        n_sub=("n_sub", "first"),
+        mean_e_test=("e_test", "mean"),
+        mean_e_sub_test=("e_sub_test", "mean"),
+        learning_gap=("learning_gap", "mean"),
+        sd_learning_gap=("learning_gap", "std"),
+        split_gap=("split_gap", "mean"),
+        sd_split_gap=("split_gap", "std"),
+        bias=("diff", "mean"),
+        sd_diff=("diff", "std"),
+    ).reset_index()
+    for col in ("learning_gap", "split_gap", "diff"):
+        table[f"se_{col}"] = table[f"sd_{col}"] / np.sqrt(table["n"])
+    return table
+
+
 def format_table(table: pd.DataFrame) -> str:
     return table.to_string(index=False, float_format=lambda v: f"{v:.4f}")
 
